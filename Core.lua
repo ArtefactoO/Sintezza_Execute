@@ -1,5 +1,6 @@
 local addon, ns = ...
 local events = CreateFrame("Frame")
+local WAND_SHOOT_SPELL_ID = 5019
 local LEGACY_ZONE = { .60, .32, .91, .45 }
 local LEGACY_MARKER = { .89, .71, 1, 1 }
 local ANCHORS = { AUTO = true, FULL = true, BOTTOM = true, CENTER = true, TOP = true }
@@ -160,11 +161,12 @@ local function RegisterEvents()
     }) do
         pcall(events.RegisterEvent, events, event)
     end
+    pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
     if ns.class == "PRIEST" then pcall(events.RegisterUnitEvent, events, "UNIT_AURA", "player") end
 end
 
 events:RegisterEvent("ADDON_LOADED")
-events:SetScript("OnEvent", function(self, event, arg)
+events:SetScript("OnEvent", function(self, event, arg, baseSpellID, spellID)
     if event == "ADDON_LOADED" then
         if arg == addon then
             ns.Media = "Interface\\AddOns\\" .. addon .. "\\Textures\\"
@@ -191,7 +193,11 @@ events:SetScript("OnEvent", function(self, event, arg)
         ns.RefreshAbility(true)
         ns.ReseedPlates()
     elseif event == "SPELL_UPDATE_COOLDOWN" then
-        if ns.db.showIcon and ns.db.iconCooldown ~= "SHOW" then ns.RefreshPlates(true) end
+        local wand = (not ns.IsSecret(arg) and arg == WAND_SHOOT_SPELL_ID)
+            or (not ns.IsSecret(baseSpellID) and baseSpellID == WAND_SHOOT_SPELL_ID)
+        if not wand and ns.db.showIcon and ns.db.iconCooldown ~= "SHOW" then ns.RefreshPlates(true) end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+        ns.NoteExecuteCast(spellID)
     elseif event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_REGEN_DISABLED" or event == "ZONE_CHANGED_NEW_AREA" then
         ns.RefreshPlates()
         if ns.class == "PRIEST" then QueueAbility() end

@@ -167,6 +167,7 @@ local function NewContext(addon)
             end
         end,
         GetLocale = function() return "enUS" end,
+        GetTime = function() return controls.time or 0 end,
         issecretvalue = IsSecret,
         type = function(value) return IsSecret(value) and "number" or realType(value) end,
         C_Spell = {
@@ -436,6 +437,88 @@ return function(addon)
     state.cooldownInfo, state.duration = nil, nil
     live.RefreshPlates()
     Check(created.window.shown, "missing data keeps the last ready state below the health threshold")
+
+    local remaining = 1
+    state.cooldownInfo = { isActive = true, isOnGCD = false }
+    state.duration = {
+        IsZero = function() return false end,
+        GetRemainingDuration = function() return remaining end,
+    }
+    live.RefreshPlates(true)
+    Check(not created.window.shown, "a public duration with time left hides the icon")
+    remaining = 0
+    live.RefreshPlates()
+    Check(created.window.shown and created.window.alpha == 1,
+        "an elapsed public interval restores the icon without a fresh cooldown event")
+
+    local secretNotZero = MakeSecret("nonzero interval", false)
+    local function RemainingAlpha(_, curve)
+        return MakeSecret("cooldown opacity", curve:Evaluate(remaining))
+    end
+    local function PrivateRemaining()
+        return MakeSecret("remaining cooldown", remaining)
+    end
+    remaining = 1
+    state.cooldownInfo = { isActive = true, isOnGCD = true }
+    state.duration = {
+        IsZero = function() return secretNotZero end,
+        GetRemainingDuration = PrivateRemaining,
+        EvaluateRemainingDuration = RemainingAlpha,
+    }
+    live.RefreshPlates(true)
+    Check(created.window.shown and created.window.alpha == 1,
+        "an opaque GCD observation does not replace confirmed readiness")
+    live.RefreshPlates()
+    Check(created.window.shown and created.window.alpha == 1,
+        "the ignored GCD duration does not affect the ordinary redraw")
+
+    live.rule.ranks = { live.spellID, live.spellID - 1 }
+    live.NoteExecuteCast(17)
+    live.NoteExecuteCast(MakeSecret("spell ID", live.spellID))
+    live.RefreshPlates(true)
+    Check(created.window.shown and created.window.alpha == 1,
+        "unrelated and restricted cast IDs leave confirmed readiness intact")
+
+    local eventFrame = env.CreateFrame("Frame")
+    function eventFrame:RegisterEvent() end
+    local createFrame = env.CreateFrame
+    env.CreateFrame = function() return eventFrame end
+    local core = assert(loadfile(addon .. "/Core.lua"))
+    setfenv(core, env)
+    core("Sintezza_Execute", live)
+    env.CreateFrame = createFrame
+    state.cooldownInfo = { isActive = true, isOnGCD = false }
+    state.health = MakeSecret("wand target health", 42)
+    eventFrame.scripts.OnEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED", "player", nil, 5019)
+    eventFrame.scripts.OnEvent(eventFrame, "SPELL_UPDATE_COOLDOWN", 5019, nil, 351, 0)
+    Check(created.window.shown and created.window.alpha == 1,
+        "wand cooldown with gcd=false does not hide an already-ready execute icon")
+    live.RefreshPlates()
+    Check(created.window.shown and created.window.alpha == 1,
+        "wand cooldown does not poison readiness on the next draw")
+    eventFrame.scripts.OnEvent(eventFrame, "SPELL_UPDATE_COOLDOWN", MakeSecret("override ID", 123), 5019)
+    Check(created.window.shown and created.window.alpha == 1,
+        "a readable wand base ID identifies the event even when its override is restricted")
+    eventFrame.scripts.OnEvent(eventFrame, "SPELL_UPDATE_COOLDOWN", nil)
+    Check(created.window.shown and created.window.alpha.value == 0,
+        "a global cooldown refresh without a spell ID still checks the execute cooldown")
+
+    eventFrame.scripts.OnEvent(eventFrame, "UNIT_SPELLCAST_SUCCEEDED", "player", nil, live.spellID - 1)
+    state.cooldownInfo = { isActive = false }
+    live.RefreshPlates()
+    state.cooldownInfo = { isActive = true, isOnGCD = true }
+    eventFrame.scripts.OnEvent(eventFrame, "SPELL_UPDATE_COOLDOWN", live.spellID - 1)
+    Check(created.window.shown and created.window.alpha.value == 0,
+        "a successful execute cast can hide the icon even with a same-frame ready snapshot")
+    remaining = 0
+    live.RefreshPlates()
+    Check(created.window.shown and created.window.alpha.value == 1,
+        "an elapsed restricted interval restores the icon while the global cooldown remains active")
+    remaining = 1
+    live.db.iconCooldown = "DIM"
+    live.RefreshPlates(true)
+    Check(created.window.alpha.value == .35, "restricted remaining time retains the dim mode")
+
     live.db.iconCooldown, live.db.minExecutePercent = "SHOW", 100
     state.combat = true
     state.maximum, state.health = 30000, 900

@@ -7,7 +7,8 @@ local TOTEM_CREATURE_TYPE = 11
 local ZONE_ALPHA = .35
 local LIFTED_MARKER_STRATA = "BACKGROUND"
 local units, overlays = {}, setmetatable({}, { __mode = "k" })
-local cooldownSpell, lastReady, lastDuration
+local cooldownSpell, lastReady, lastDuration, lastCooldownCast
+local cooldownCurves = {}
 local percentCurve, percentCurveRule
 local driver = CreateFrame("Frame")
 driver:Hide()
@@ -330,6 +331,26 @@ local function UpdateIconHealth(w, health, threshold, percentUnit)
     return true
 end
 
+local function CooldownAlpha(duration, coolingAlpha)
+    local curve = cooldownCurves[coolingAlpha]
+    if not curve then
+        curve = C_CurveUtil.CreateCurve()
+        curve:SetType(Enum.LuaCurveType.Step)
+        curve:AddPoint(0, 1)
+        curve:AddPoint(1e-8, coolingAlpha)
+        cooldownCurves[coolingAlpha] = curve
+    end
+    return duration:EvaluateRemainingDuration(curve)
+end
+
+local function ApplyRestrictedCooldownAlpha(window, ready, duration, coolingAlpha)
+    if duration and duration.EvaluateRemainingDuration then
+        local ok, alpha = pcall(CooldownAlpha, duration, coolingAlpha)
+        if ok and type(alpha) == "number" and pcall(window.SetAlpha, window, alpha) then return true end
+    end
+    return pcall(window.SetAlphaFromBoolean, window, ready, 1, coolingAlpha)
+end
+
 local function DrawIcon(w, health, threshold, texture, ready, duration, previewStart, percentUnit)
     local db = ns.db
     if not db.showIcon or not UpdateIconHealth(w, health, threshold, percentUnit) then
@@ -343,7 +364,7 @@ local function DrawIcon(w, health, threshold, texture, ready, duration, previewS
     local cooldownMode = db.iconCooldown
     if (cooldownMode == "HIDE" or cooldownMode == "DIM") and ns.IsSecret(ready) then
         local coolingAlpha = cooldownMode == "HIDE" and 0 or .35
-        if not pcall(w.window.SetAlphaFromBoolean, w.window, ready, 1, coolingAlpha) then
+        if not ApplyRestrictedCooldownAlpha(w.window, ready, duration, coolingAlpha) then
             if cooldownMode == "HIDE" then
                 w.window:Hide()
                 return
@@ -497,9 +518,20 @@ local function HasCooldownState(ready)
     return ns.IsSecret(ready) or type(ready) == "boolean"
 end
 
+function ns.NoteExecuteCast(spellID)
+    local rule = ns.rule
+    if not rule or rule.noCooldown or ns.IsSecret(spellID) or type(spellID) ~= "number" then return end
+    for _, rank in ipairs(rule.ranks) do
+        if rank == spellID then
+            lastReady, lastDuration, lastCooldownCast = nil, nil, GetTime()
+            return
+        end
+    end
+end
+
 local function PlateCooldown(spellID, fromCooldownEvent, showTimer)
     if cooldownSpell ~= spellID then
-        cooldownSpell, lastReady, lastDuration = spellID, nil, nil
+        cooldownSpell, lastReady, lastDuration, lastCooldownCast = spellID, nil, nil, nil
     end
     local ready, onGCD = ns.ReadCooldownFlags(spellID, fromCooldownEvent)
     if ready then
@@ -507,15 +539,21 @@ local function PlateCooldown(spellID, fromCooldownEvent, showTimer)
         return true
     end
     local cooling = ns.IsSecret(lastReady) or lastReady == false
+    local duration = lastDuration
     if fromCooldownEvent or not HasCooldownState(lastReady) or (showTimer and cooling and not lastDuration) then
-        local duration = ns.CooldownDuration(spellID)
-        local observed = ns.CooldownReady(duration)
-        if HasCooldownState(observed) then
-            lastReady = observed
-        elseif onGCD ~= nil then
-            lastReady = onGCD
-        end
-        if showTimer and duration then lastDuration = duration end
+        duration = ns.CooldownDuration(spellID)
+    end
+    local observed = ns.CooldownReady(duration)
+    if onGCD == true and ns.IsSecret(observed) and not ns.IsSecret(lastReady) and lastReady == true
+        and lastCooldownCast ~= GetTime() then
+        return true
+    end
+    if HasCooldownState(observed) then
+        lastReady, lastDuration = observed, duration
+    elseif onGCD ~= nil then
+        lastReady, lastDuration = onGCD, duration
+    elseif duration then
+        lastDuration = duration
     end
     if not HasCooldownState(lastReady) then return true end
     if not ns.IsSecret(lastReady) and lastReady then lastDuration = nil end

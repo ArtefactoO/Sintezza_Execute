@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.6
+
+- Keep wand shots from hiding a ready execute icon.
+- Restore the execute icon when the spell's remaining cooldown reaches zero, even if the cooldown update event arrives later.
+- Keep an already-ready execute icon visible when the global cooldown supplies an opaque spell cooldown state.
+
 ## 1.6.5
 
 - Keep the execute icon attached to a visible EllesmereUI nameplate when its unit token changes without a new nameplate event.

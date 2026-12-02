@@ -135,6 +135,8 @@ end
 
 function ns.CooldownReady(duration)
     if not duration then return end
+    local remaining = ReadableCall(duration.GetRemainingDuration, duration)
+    if type(remaining) == "number" then return remaining <= 0 end
     local got, ready = pcall(function() return duration:IsZero() end)
     if got and (ns.IsSecret(ready) or type(ready) == "boolean") then return ready end
 end
